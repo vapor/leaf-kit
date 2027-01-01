@@ -71,7 +71,13 @@ public struct LeafAST: Hashable, Sendable {
             }
             
             // replace the original Syntax with the results of inlining, potentially 1...n
-            let replacementSyntax = self.ast[pos].inlineRefs(providedExts, [:])
+            var replacementSyntax = self.ast[pos].inlineRefs(providedExts, [:])
+            if case .extend = self.ast[pos] {
+                replacementSyntax = Self.indentInlinedTemplate(
+                    replacementSyntax,
+                    prefix: Self.indentPrefix(before: pos, in: self.ast)
+                )
+            }
             self.ast.replaceSubrange(pos...pos, with: replacementSyntax)
             // any returned new inlined syntaxes can't be further resolved at this point
             // but we need to add their unresolvable references to the global set
@@ -104,6 +110,33 @@ public struct LeafAST: Hashable, Sendable {
         self.flat = self.unresolvedRefs.isEmpty ? true : false
         if firstRun, self.flat {
             self.rawAST = nil
+        }
+    }
+
+    private static func indentPrefix(before pos: Int, in ast: [Syntax]) -> String {
+        guard pos > ast.startIndex else { return "" }
+        guard case .raw(var buffer) = ast[ast.index(before: pos)] else { return "" }
+        guard let text = buffer.readString(length: buffer.readableBytes) else { return "" }
+        let line: Substring
+        if let newline = text.lastIndex(of: "\n") {
+            line = text[text.index(after: newline)...]
+        } else {
+            line = Substring(text)
+        }
+        guard !line.isEmpty, line.allSatisfy({ $0 == " " || $0 == "\t" }) else { return "" }
+        return String(line)
+    }
+
+    private static func indentInlinedTemplate(_ syntax: [Syntax], prefix: String) -> [Syntax] {
+        guard !prefix.isEmpty else { return syntax }
+        return syntax.map { item in
+            guard case .raw(var buffer) = item,
+                  let text = buffer.readString(length: buffer.readableBytes)
+            else { return item }
+            let indented = text.replacingOccurrences(of: "\n", with: "\n" + prefix)
+            var out = ByteBufferAllocator().buffer(capacity: indented.utf8.count)
+            out.writeString(indented)
+            return .raw(out)
         }
     }
 }
